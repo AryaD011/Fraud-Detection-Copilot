@@ -1,0 +1,2214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fraud Detection Copilot (React)</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <script src="https://unpkg.com/react@17/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@17/umd/react-dom.development.js"></script>
+    
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@3.7.1/dist/chart.min.js"></script>
+
+    <script type="module" src="https://unpkg.com/ionicons@5.5.2/dist/ionicons/ionicons.esm.js"></script>
+    <script nomodule src="https://unpkg.com/ionicons@5.5.2/dist/ionicons/ionicons.js"></script>
+
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-firestore-compat.js"></script>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    
+</head>
+<body class="bg-gray-50 font-sans">
+
+    <div id="pdf-container" style="position: absolute; left: -9999px; width: 794px;"></div>
+
+    <div id="root"></div>
+
+    <script type="text/babel">
+
+        // Define API URL
+        const API_URL = "http://127.0.0.1:8000";
+        const CACHE_KEY = "fraudAnalysisData";
+        const SETTLED_CACHE_KEY = "fraudSettledClaims";
+
+        // --- PASTE YOUR FIREBASE CONFIG HERE ---
+        const firebaseConfig = {
+          apiKey: "AIzaSyCV7SjFzo6IxK-4EA5eMuN1aaTMNJ7seII",
+          authDomain: "fraud-detection-app-2d315.firebaseapp.com",
+          projectId: "fraud-detection-app-2d315",
+          storageBucket: "fraud-detection-app-2d315.firebasestorage.app",
+          messagingSenderId: "990489849311",
+          appId: "1:990489849311:web:38be221035e8a79b2f286a",
+          measurementId: "G-ZLVB5C44Y6"
+        };
+        // -------------------------------------------
+        
+        firebase.initializeApp(firebaseConfig);
+        const auth = firebase.auth();
+        const db = firebase.firestore();
+
+
+        // --- Helper Components ---
+
+        function Button({ children, onClick, className = "", disabled = false, iconName = "" }) {
+            return (
+                <button
+                    onClick={onClick}
+                    disabled={disabled}
+                    className={`flex items-center justify-center font-bold py-2 px-4 rounded-lg transition-all 
+                                bg-green-600 text-white 
+                                hover:bg-green-700 hover:shadow-md hover:scale-102
+                                active:scale-98 
+                                ${disabled ? 'opacity-50 cursor-not-allowed' : 'w-full'}
+                                ${className}`}
+                >
+                    {iconName && !disabled && <ion-icon name={iconName} class="mr-2 text-xl"></ion-icon>}
+                    {disabled && (iconName === 'analytics' || iconName === 'shield-checkmark' || iconName === 'checkmark-done-circle' || iconName === 'cloud-upload' || iconName === 'flag' || iconName === 'download' || iconName === 'camera-outline') && <LoadingSpinner />}
+                    {children}
+                </button>
+            );
+        }
+
+        function LoadingSpinner() {
+            return (
+                <svg className="animate-spin -ml-1 mr-3 h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+            );
+        }
+        
+        function FullScreenLoader({ text }) {
+            return (
+                <div className="flex items-center justify-center h-screen w-screen">
+                    <LoadingSpinner />
+                    <span className="ml-3 text-lg text-gray-600">{text || "Loading..."}</span>
+                </div>
+            );
+        }
+        
+        function Slider({ label, min, max, step, value, onChange, help }) {
+            return (
+                <div className="mb-4">
+                    <label className="block text-sm font-medium text-gray-700">{label}</label>
+                    <input
+                        type="range"
+                        min={min}
+                        max={max}
+                        step={step}
+                        value={value}
+                        onChange={onChange}
+                        className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer"
+                    />
+                    <div className="flex justify-between text-xs text-gray-500">
+                        <span>{min}</span>
+                        <span>{max}</span>
+                    </div>
+                    <p className="text-xs text-gray-500 mt-1">{help}</p>
+                </div>
+            );
+        }
+
+        function ToggleSwitch({ label, isEnabled, onToggle }) {
+            return (
+                <div className="flex items-center">
+                    <button
+                        className={`relative inline-flex items-center h-6 rounded-full w-11 transition-colors ${isEnabled ? 'bg-green-600' : 'bg-gray-200'}`}
+                        onClick={onToggle}
+                    >
+                        <span className={`inline-block w-4 h-4 transform bg-white rounded-full transition-transform ${isEnabled ? 'translate-x-6' : 'translate-x-1'}`} />
+                    </button>
+                    <label className="ml-2 text-sm font-medium text-gray-700">{label}</label>
+                </div>
+            );
+        }
+
+        function ModelStatus({ isTrained }) {
+            const bgColor = isTrained ? 'bg-green-100' : 'bg-red-100';
+            const textColor = isTrained ? 'text-green-700' : 'text-red-700';
+            const dotColor = isTrained ? 'bg-green-500' : 'bg-red-500';
+            const text = isTrained ? 'Trained & Ready' : 'Not Trained';
+
+            return (
+                <div className={`p-3 rounded-lg ${bgColor} ${textColor}`}>
+                    <h4 className="text-sm font-medium text-gray-500 mb-2">Model Status</h4>
+                    <div className="flex items-center">
+                        <span className={`h-3 w-3 ${dotColor} rounded-full mr-2`}></span>
+                        <span className="font-bold">{text}</span>
+                    </div>
+                </div>
+            );
+        }
+        
+        const formatCurrency = (value) => {
+            if (typeof value !== 'number') return `₹0`;
+            return `₹${(value).toLocaleString('en-IN', {
+                minimumFractionDigits: 0,
+                maximumFractionDigits: 0
+            })}`;
+        };
+
+        function ShapChart({ shapData }) {
+            const processedData = React.useMemo(() => {
+                const cleanFeatureName = (f) => {
+                    return f.replace('claim_category_', '')
+                            .replace('claim_status_', '')
+                            .replace('incident_subtype_', '')
+                            .replace('_int', '')
+                            .replace(/_/g, ' '); 
+                };
+                
+                return Object.entries(shapData)
+                    .map(([feature, value]) => ({
+                        feature: cleanFeatureName(feature),
+                        value
+                    }))
+                    .filter(d => d.value !== 0)
+                    .sort((a, b) => Math.abs(b.value) - Math.abs(a.value))
+                    .slice(0, 5);
+            }, [shapData]);
+
+            if (processedData.length === 0) {
+                 return <p className="text-gray-500">No significant AI drivers for this claim.</p>;
+            }
+
+            const maxImpact = Math.max(...processedData.map(d => Math.abs(d.value)));
+
+            return (
+                <div>
+                    <p className="font-medium text-gray-700 mb-2">AI Feature Impact (Explainable AI)</p>
+                    <div className="space-y-1">
+                        {processedData.map(d => {
+                            const isFraudRisk = d.value > 0;
+                            const barWidth = maxImpact > 0 ? Math.max((Math.abs(d.value) / maxImpact) * 100, 5) : 5;
+                            
+                            return (
+                                <div key={d.feature} className="flex items-center text-xs">
+                                    <span className="w-1/3 truncate" title={d.feature}>{d.feature}</span>
+                                    <div className="w-2/3">
+                                        <div 
+                                            className={`h-4 rounded-sm ${isFraudRisk ? 'bg-red-500' : 'bg-blue-500'}`}
+                                            style={{ width: `${barWidth}%` }}
+                                            title={`Impact: ${d.value.toFixed(4)}`}
+                                        >
+                                        </div>
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                    <p className="text-xs text-gray-500 mt-2">
+                        <span className="text-red-500 font-medium">Red</span> = Increases Fraud Risk | <span className="text-blue-500 font-medium">Blue</span> = Decreases Fraud Risk
+                    </p>
+                </div>
+            );
+        }
+        
+        function RiskCard({ level, score, reasons }) {
+            let bgColor = 'bg-green-100';
+            let textColor = 'text-green-800';
+            let title = 'Low Risk';
+            
+            if (level === 'High') {
+                bgColor = 'bg-red-100';
+                textColor = 'text-red-800';
+                title = 'High Risk';
+            } else if (level === 'Medium') {
+                bgColor = 'bg-yellow-100';
+                textColor = 'text-yellow-800';
+                title = 'Medium Risk';
+            }
+            
+            return (
+                <div className={`${bgColor} ${textColor} p-6 rounded-lg shadow-md`}>
+                    <h3 className="text-sm font-bold uppercase tracking-wide">Risk Assessment</h3>
+                    <p className="text-4xl font-bold mt-1">{title}</p>
+                    <p className="text-sm mt-2">AI Risk Score: {score ? score.toFixed(4) : 'N/A'}</p>
+                    
+                    <div className="mt-4 pt-4 border-t border-gray-400 opacity-60">
+                        <h4 className="font-bold">Key Drivers:</h4>
+                        <ul className="list-disc list-inside mt-1">
+                            {reasons.split(' | ').map((r, i) => <li key={i}>{r}</li>)}
+                        </ul>
+                    </div>
+                </div>
+            );
+        }
+
+        // --- (UPGRADED) PDF Report Template Component ---
+        function PDFReportTemplate({ caseData, userEmail, evidenceImage, evidenceLabels }) {
+            const { claim_details, reasoning, risk_level } = caseData;
+            const hasShapData = claim_details.shap_data && Object.keys(claim_details.shap_data).length > 0;
+            const hasEvidence = evidenceImage && evidenceLabels && evidenceLabels.length > 0;
+
+            const riskColor = risk_level === 'High' ? '#DC2626' : '#F59E0B'; // red-600 or yellow-500
+
+            return (
+                <div style={{ width: '794px', /* height: '1123px', */ padding: '40px', backgroundColor: 'white', color: 'black', fontFamily: 'Arial, sans-serif' }}>
+                    <div style={{ borderBottom: '2px solid #34D399', paddingBottom: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <h1 style={{ fontSize: '28px', fontWeight: 'bold', color: '#10B981', margin: 0 }}>CONFIDENTIAL</h1>
+                        <h2 style={{ fontSize: '20px', fontWeight: 'bold', color: 'black', margin: 0 }}>Fraud Investigation Report</h2>
+                    </div>
+                    
+                    <div style={{ marginTop: '20px', paddingBottom: '10px', borderBottom: '1px solid #E5E7EB' }}>
+                        <h3 style={{ fontSize: '18px', fontWeight: 'bold', margin: 0 }}>Case ID: {claim_details.claim_id}</h3>
+                        <p style={{ fontSize: '14px', color: '#4B5563', margin: '5px 0 0 0' }}>
+                            Flagged By: {caseData.flagged_by || 'N/A'} | Generated By: {userEmail}
+                        </p>
+                    </div>
+
+                    <div style={{ marginTop: '20px' }}>
+                        <div style={{ padding: '20px', backgroundColor: risk_level === 'High' ? '#FEF2F2' : '#FFFBEB', border: `2px solid ${riskColor}`, borderRadius: '8px' }}>
+                            <h3 style={{ fontSize: '20px', fontWeight: 'bold', color: riskColor, margin: '0 0 10px 0' }}>
+                                Assessment: {risk_level.toUpperCase()} RISK
+                            </h3>
+                            <h4 style={{ fontSize: '16px', fontWeight: 'bold', margin: '0 0 5px 0' }}>Key Risk Factors:</h4>
+                            <ul style={{ margin: 0, paddingLeft: '20px' }}>
+                                {reasoning.split(' | ').map((reason, i) => (
+                                    <li key={i} style={{ fontSize: '14px', marginBottom: '5px' }}>{reason}</li>
+                                ))}
+                            </ul>
+                        </div>
+                    </div>
+
+                    <div style={{ marginTop: '20px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
+                        <div>
+                            <h4 style={{ fontSize: '16px', fontWeight: 'bold', borderBottom: '1px solid #E5E7EB', paddingBottom: '5px', marginBottom: '10px' }}>Claim Details</h4>
+                            <div style={{ fontSize: '14px' }}>
+                                <p><strong>Amount:</strong> {formatCurrency(claim_details.claim_amount)}</p>
+                                <p><strong>Insured Value:</strong> {formatCurrency(claim_details.insured_value)}</p>
+                                <p><strong>Category:</strong> {claim_details.claim_category} / {claim_details.incident_subtype}</p>
+                                <p><strong>Incident Date:</strong> {claim_details.incident_date}</p>
+                                <p><strong>Documents Provided:</strong> {claim_details.documents_provided ? 'Yes' : 'No'}</p>
+                            </div>
+                        </div>
+                         <div>
+                            <h4 style={{ fontSize: '16px', fontWeight: 'bold', borderBottom: '1px solid #E5E7EB', paddingBottom: '5px', marginBottom: '10px' }}>Policy Details</h4>
+                            <div style={{ fontSize: '14px' }}>
+                                <p><strong>Policyholder Age:</strong> {claim_details.policyholder_age}</p>
+                                <p><strong>Prior Claims:</strong> {claim_details.claims_in_past_year}</p>
+                                <p><strong>Policy Start:</strong> {claim_details.policy_start_date}</p>
+                                <p><strong>Policy End:</strong> {claim_details.policy_end_date}</p>
+                                <p><strong>Policy Valid:</strong> {claim_details.policy_valid ? 'Yes' : 'No'}</p>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div style={{ marginTop: '20px', borderTop: '1px solid #E5E7EB', paddingTop: '10px' }}>
+                        <h4 style={{ fontSize: '16px', fontWeight: 'bold', marginBottom: '10px' }}>AI Explainability (SHAP Analysis)</h4>
+                        {hasShapData ? (
+                            <ShapChart shapData={claim_details.shap_data} />
+                        ) : (
+                            <p style={{ fontSize: '14px', color: '#4B5563' }}>No AI-specific data. Flagged by domain rules only.</p>
+                        )}
+                    </div>
+
+                    {/* --- (NEW) EVIDENCE ANALYSIS SECTION FOR PDF --- */}
+                    <div style={{ marginTop: '20px', borderTop: '1px solid #E5E7EB', paddingTop: '10px' }}>
+                        <h4 style={{ fontSize: '16px', fontWeight: 'bold', marginBottom: '10px' }}>Evidence Analysis</h4>
+                        {hasEvidence ? (
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '20px', alignItems: 'flex-start' }}>
+                                <div>
+                                    <p style={{ fontSize: '14px', fontWeight: 'bold' }}>Uploaded Photo:</p>
+                                    <img src={evidenceImage} style={{ width: '100%', borderRadius: '8px', border: '1px solid #E5E7EB' }} />
+                                </div>
+                                <div>
+                                    <p style={{ fontSize: '14px', fontWeight: 'bold' }}>AI Findings:</p>
+                                    <ul style={{ margin: 0, paddingLeft: '20px' }}>
+                                        {evidenceLabels.map((label) => (
+                                            <li key={label} style={{ fontSize: '14px', marginBottom: '5px' }}>{label}</li>
+                                        ))}
+                                    </ul>
+                                </div>
+                            </div>
+                        ) : (
+                            <p style={{ fontSize: '14px', color: '#4B5563' }}>No evidence photo was analyzed for this report.</p>
+                        )}
+                    </div>
+                    {/* --- END PDF EVIDENCE SECTION --- */}
+                </div>
+            );
+        }
+
+        // --- (NEW) Login Screen Component ---
+        function LoginScreen() {
+            const [email, setEmail] = React.useState('');
+            const [password, setPassword] = React.useState('');
+            const [error, setError] = React.useState('');
+            const [isLoading, setIsLoading] = React.useState(false);
+
+            const handleLogin = (e) => {
+                e.preventDefault();
+                setIsLoading(true);
+                setError('');
+                auth.signInWithEmailAndPassword(email, password)
+                    .catch(err => {
+                        setError(err.message);
+                        setIsLoading(false);
+                    });
+            };
+
+            const handleSignUp = (e) => {
+                e.preventDefault();
+                setIsLoading(true);
+                setError('');
+                auth.createUserWithEmailAndPassword(email, password)
+                    .catch(err => {
+                        setError(err.message);
+                        setIsLoading(false);
+                    });
+            };
+
+            return (
+                <div className="min-h-screen flex items-center justify-center bg-gray-50">
+                    <div className="max-w-md w-full bg-white p-8 rounded-lg shadow-lg">
+                        <h1 className="text-3xl font-bold text-center text-gray-800 mb-6">Fraud Copilot 🕵️</h1>
+                        <form className="space-y-4">
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700">Email</label>
+                                <input
+                                    type="email"
+                                    value={email}
+                                    onChange={e => setEmail(e.target.value)}
+                                    className="w-full p-2 border border-gray-300 rounded-lg"
+                                    placeholder="analyst@insurer.com"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-gray-700">Password</label>
+                                <input
+                                    type="password"
+                                    value={password}
+                                    onChange={e => setPassword(e.target.value)}
+                                    className="w-full p-2 border border-gray-300 rounded-lg"
+                                    placeholder="••••••••"
+                                />
+                            </div>
+                            {error && <p className="text-red-500 text-sm">{error}</p>}
+                            <div className="flex space-x-4">
+                                <Button onClick={handleLogin} disabled={isLoading} className="w-1/2">
+                                    {isLoading ? <LoadingSpinner /> : 'Log In'}
+                                </Button>
+                                <Button onClick={handleSignUp} disabled={isLoading} className="w-1/2 bg-blue-600 hover:bg-blue-700">
+                                    {isLoading ? <LoadingSpinner /> : 'Sign Up'}
+                                </Button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            );
+        }
+
+        // --- (NEW) Main Dashboard Component ---
+        function Dashboard({ user, onLogout }) {
+            const [activeTab, setActiveTab] = React.useState('batch');
+            const [demoData, setDemoData] = React.useState([]);
+            const [analyzedData, setAnalyzedData] = React.useState(null);
+            const [modelInfo, setModelInfo] = React.useState(null);
+            const [isLoading, setIsLoading] = React.useState(true);
+            const [isAnalyzing, setIsAnalyzing] = React.useState(false);
+            const [error, setError] = React.useState(null);
+            
+            const [cases, setCases] = React.useState([]);
+            
+            const [settings, setSettings] = React.useState({
+                sensitivity: 0.10,
+                amount_threshold: 10000,
+                frequency_threshold: 2,
+                age_threshold: 25
+            });
+
+            const getToken = () => user.getIdToken();
+
+            React.useEffect(() => {
+                const cachedData = localStorage.getItem(CACHE_KEY);
+                let loadedFromCache = false;
+                
+                if (cachedData) {
+                    try {
+                        const { analyzedData, modelInfo } = JSON.parse(cachedData);
+                        if (analyzedData && modelInfo) {
+                            setAnalyzedData(analyzedData);
+                            setModelInfo(modelInfo);
+                            setDemoData(analyzedData.map(d => ({...d})));
+                            setIsLoading(false);
+                            loadedFromCache = true;
+                        } else {
+                            localStorage.removeItem(CACHE_KEY);
+                        }
+                    } catch(e) {
+                        console.error("Invalid cache, clearing.");
+                        localStorage.removeItem(CACHE_KEY);
+                    }
+                } 
+                
+                if (!loadedFromCache) {
+                    fetchNewDemoData();
+                }
+            }, []);
+
+            React.useEffect(() => {
+                if (!user) return;
+                
+                const unsubscribe = db.collection('cases')
+                    .where('status', '==', 'Open')
+                    .onSnapshot(
+                        snapshot => {
+                            const newCases = snapshot.docs.map(doc => ({
+                                id: doc.id,
+                                ...doc.data()
+                            }));
+                            setCases(newCases);
+                        },
+                        err => {
+                            console.error("Error fetching cases:", err);
+                            setError("Could not connect to Case Management database.");
+                        }
+                    );
+                
+                return () => unsubscribe();
+            }, [user]);
+            
+            const fetchNewDemoData = async () => {
+                setIsLoading(true);
+                setError(null);
+                try {
+                    const res = await fetch(`${API_URL}/get_demo_data`);
+                    if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
+                    const data = await res.json();
+                    if (data.error) throw new Error(data.error);
+                    setDemoData(data);
+                    setAnalyzedData(null);
+                    setModelInfo(null);
+                    setIsLoading(false);
+                } catch (err) {
+                    console.error("Error fetching demo data:", err);
+                    setError("--- CRITICAL ERROR --- \n\nCould not connect to the Python backend. \n\nPlease check your terminal and run the Python server.");
+                    setIsLoading(false);
+                }
+            };
+
+            const handleAnalyze = (file = null) => {
+                setIsAnalyzing(true);
+                setError(null);
+                
+                getToken().then(token => {
+                    let url;
+                    let body;
+                    let headers = { 'Authorization': `Bearer ${token}` };
+
+                    if (file) {
+                        url = `${API_URL}/upload_and_analyze`;
+                        body = new FormData();
+                        body.append("file", file);
+                        body.append("settings", JSON.stringify(settings));
+                    } else {
+                        url = `${API_URL}/analyze_batch`;
+                        const payload = {
+                            claims: demoData,
+                            settings: settings
+                        };
+                        body = JSON.stringify(payload);
+                        headers['Content-Type'] = 'application/json';
+                    }
+
+                    setTimeout(() => {
+                        fetch(url, {
+                            method: 'POST',
+                            headers: headers,
+                            body: body
+                        })
+                        .then(res => res.json())
+                        .then(data => {
+                            if (data.error) {
+                                throw new Error(data.error);
+                            }
+                            if (!data.analyzed_data || !data.model_info) {
+                                throw new Error("Invalid response from analysis server.");
+                            }
+                            
+                            setAnalyzedData(data.analyzed_data);
+                            setModelInfo(data.model_info);
+                            setDemoData(data.analyzed_data.map(d => ({...d}))); 
+                            
+                            if (data.suggested_settings) {
+                                setSettings(data.suggested_settings);
+                                console.log("Auto-calibrated settings:", data.suggested_settings);
+                            }
+                            
+                            localStorage.setItem(CACHE_KEY, JSON.stringify({
+                                analyzedData: data.analyzed_data,
+                                modelInfo: data.model_info
+                            }));
+                            localStorage.removeItem(SETTLED_CACHE_KEY); 
+                            setIsAnalyzing(false);
+                        })
+                        .catch(err => {
+                            console.error("Error analyzing batch:", err);
+                            setError(`Analysis Error: ${err.message}. Check the backend console.`);
+                            setIsAnalyzing(false);
+                        });
+                    }, 1000);
+                });
+            };
+            
+            const handleClearCache = () => {
+                localStorage.removeItem(CACHE_KEY);
+                localStorage.removeItem(SETTLED_CACHE_KEY);
+                fetchNewDemoData();
+            };
+            
+            const handleSettingChange = (key, value) => {
+                setSettings(prev => ({ ...prev, [key]: parseFloat(value) }));
+            };
+
+            const isModelTrained = modelInfo !== null;
+
+            const renderAppBody = () => {
+                if (isLoading) {
+                    return (
+                        <div className="flex items-center justify-center h-full">
+                            <LoadingSpinner />
+                            <span className="ml-3 text-lg text-gray-600">Loading Demo Data...</span>
+                        </div>
+                    );
+                }
+                if (error) {
+                    return (
+                        <div className="p-4 text-red-600 bg-red-100 rounded-lg whitespace-pre-wrap">
+                            {error}
+                        </div>
+                    );
+                }
+                
+                return (
+                    <div className="bg-white shadow-sm rounded-lg mb-6 p-2">
+                        <div className="flex">
+                            <TabButton name="batch" activeTab={activeTab} onClick={setActiveTab} iconName="grid-outline">Batch Analysis</TabButton>
+                            {/* (FIXED) Corrected 'activeAab' to 'activeTab' */}
+                            <TabButton name="cases" activeTab={activeTab} onClick={setActiveTab} iconName="briefcase-outline">
+                                Case Management {cases.length > 0 && <span className="ml-2 bg-red-500 text-white text-xs rounded-full h-5 w-5 flex items-center justify-center">{cases.length}</span>}
+                            </TabButton>
+                            <TabButton name="adjudicator" activeTab={activeTab} onClick={setActiveTab} iconName="shield-checkmark-outline">Adjudicator</TabButton>
+                            <TabButton name="portfolio" activeTab={activeTab} onClick={setActiveTab} iconName="pie-chart-outline">Portfolio Health</TabButton>
+                            <TabButton name="live" activeTab={activeTab} onClick={setActiveTab} iconName="pulse-outline">Live Claims Feed</TabButton>
+                            <TabButton name="bot" activeTab={activeTab} onClick={setActiveTab} iconName="chatbubble-ellipses-outline">Copilot AI Bot</TabButton>
+                        </div>
+                    </div>
+                );
+            };
+            
+            const renderTabContent = () => {
+                if (isLoading || error) return null;
+
+                switch (activeTab) {
+                    case 'batch':
+                        return <BatchAnalysisTab 
+                                    demoData={demoData} 
+                                    analyzedData={analyzedData} 
+                                    onAnalyze={handleAnalyze} 
+                                    isLoading={isAnalyzing}
+                                    user={user}
+                                    cases={cases}
+                                />;
+                    case 'cases':
+                        return <CaseManagementTab cases={cases} user={user} />;
+                    case 'adjudicator':
+                        return <AdjudicatorTab 
+                                    modelInfo={modelInfo} 
+                                    settings={settings} 
+                                    isModelTrained={isModelTrained}
+                                    user={user}
+                                />;
+                    case 'portfolio':
+                        return <PortfolioHealthTab 
+                                    analyzedData={analyzedData} 
+                                    isModelTrained={isModelTrained}
+                                />;
+                    case 'live':
+                        return <LiveFeedTab 
+                                    modelInfo={modelInfo} 
+                                    settings={settings}
+                                    isModelTrained={isModelTrained}
+                                    user={user}
+                                />;
+                    case 'bot':
+                        return <ChatbotTab />;
+                    default:
+                        return <div>Select a tab</div>;
+                }
+            };
+
+            return (
+                <div className="flex h-screen">
+                    {/* --- Sidebar --- */}
+                    <div className="w-1/4 bg-white p-4 shadow-lg overflow-y-auto border-r border-gray-200 flex flex-col justify-between">
+                        <div>
+                            <h1 className="text-2xl font-bold text-gray-800 mb-6">Fraud Copilot 🕵️</h1>
+                            
+                            <div className="mb-6 space-y-4">
+                                <ModelStatus isTrained={isModelTrained} />
+                                <button
+                                    onClick={handleClearCache}
+                                    className="flex items-center justify-center w-full text-sm py-2 px-3 rounded-lg text-gray-700 bg-gray-100 hover:bg-gray-200"
+                                >
+                                    <ion-icon name="refresh-outline" class="mr-2 text-lg"></ion-icon>
+                                    Clear Cache & Fetch New Data
+                                </button>
+                            </div>
+
+                            <h2 className="font-bold text-gray-700 mb-2 flex items-center">
+                                <ion-icon name="options-outline" class="mr-2 text-xl"></ion-icon>
+                                AI & Rule Controls
+                            </h2>
+                             <Slider
+                                label="AI Model Sensitivity"
+                                min={0.05} max={0.30} step={0.01}
+                                value={settings.sensitivity}
+                                onChange={e => handleSettingChange('sensitivity', e.target.value)}
+                                help={`Current: ${settings.sensitivity.toFixed(2)}`}
+                            />
+                            <Slider
+                                label="High Amount Threshold (₹)"
+                                min={1000} max={50000} step={1000}
+                                value={settings.amount_threshold}
+                                onChange={e => handleSettingChange('amount_threshold', e.target.value)}
+                                help={`Current: ${formatCurrency(settings.amount_threshold)}`}
+                            />
+                            <Slider
+                                label="High-Frequency Threshold (#)"
+                                min={1} max={5} step={1}
+                                value={settings.frequency_threshold}
+                                onChange={e => handleSettingChange('frequency_threshold', e.target.value)}
+                                help={`Current: ${settings.frequency_threshold}`}
+                            />
+                            <Slider
+                                label="Youth Risk Threshold (Age)"
+                                min={18} max={30} step={1}
+                                value={settings.age_threshold}
+                                onChange={e => handleSettingChange('age_threshold', e.target.value)}
+                                help={`Current: ${settings.age_threshold}`}
+                            />
+                        </div>
+
+                        {/* (NEW) Real User Profile */}
+                        <div className="border-t border-gray-200 pt-4">
+                            <div className="flex items-center justify-between">
+                                <div className="flex items-center">
+                                    <ion-icon name="person-circle-outline" class="text-3xl text-gray-500 mr-2"></ion-icon>
+                                    <div>
+                                        <p className="text-sm font-medium">{user.email}</p>
+                                        <p className="text-xs text-gray-500">Analyst</p>
+                                    </div>
+                                </div>
+                                <button title="Log Out" className="text-gray-500 hover:text-red-600" onClick={onLogout}>
+                                    <ion-icon name="log-out-outline" class="text-2xl"></ion-icon>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* --- Main Content --- */}
+                    <div className="w-3/4 p-8 overflow-y-auto">
+                        {renderAppBody()}
+                        {renderTabContent()}
+                    </div>
+                </div>
+            );
+        }
+        
+        // --- (NEW) Top-Level App Component ---
+        function App() {
+            const [user, setUser] = React.useState(null);
+            const [isAuthReady, setIsAuthReady] = React.useState(false);
+
+            React.useEffect(() => {
+                const unsubscribe = auth.onAuthStateChanged(user => {
+                    setUser(user);
+                    setIsAuthReady(true);
+                });
+                return () => unsubscribe();
+            }, []);
+
+            const handleLogout = () => {
+                auth.signOut();
+            };
+
+            if (!isAuthReady) {
+                return <FullScreenLoader text="Connecting to authentication..." />;
+            }
+            
+            if (user) {
+                return <Dashboard user={user} onLogout={handleLogout} />;
+            } else {
+                return <LoginScreen />;
+            }
+        }
+        
+        function TabButton({ name, activeTab, onClick, children, iconName }) {
+            const isActive = name === activeTab;
+            return (
+                <button
+                    onClick={() => onClick(name)}
+                    className={`flex items-center py-2 px-4 font-medium rounded-md ${isActive ? 'bg-green-100 text-green-700' : 'text-gray-500 hover:text-gray-700'}`}
+                >
+                    <ion-icon name={iconName} class="mr-2 text-xl"></ion-icon>
+                    {children}
+                </button>
+            );
+        }
+        
+        // --- Tab Components ---
+        
+        function BatchAnalysisTab({ demoData, analyzedData, onAnalyze, isLoading, user, cases }) {
+            const [showOnlyFlagged, setShowOnlyFlagged] = React.useState(false);
+            const [settledClaims, setSettledClaims] = React.useState(() => {
+                const stored = localStorage.getItem(SETTLED_CACHE_KEY);
+                return stored ? new Set(JSON.parse(stored)) : new Set();
+            });
+            const [isSettling, setIsSettling] = React.useState(false);
+            const [isFlagging, setIsFlagging] = React.useState(false);
+            
+            const [file, setFile] = React.useState(null);
+            const [fileName, setFileName] = React.useState("");
+            
+            const flaggedCaseIds = React.useMemo(() => new Set(cases.map(c => c.id)), [cases]);
+
+            const { flaggedData, lowRiskClaims, totalAtRisk, sosAmount, settledAmount } = React.useMemo(() => {
+                if (!analyzedData) return { flaggedData: [], lowRiskClaims: [], totalAtRisk: 0, sosAmount: 0, settledAmount: 0 };
+                
+                const flagged = [];
+                const lowRisk = [];
+                let totalAtRisk = 0;
+                let sosTotal = 0;
+                let settledTotal = 0;
+                
+                analyzedData.forEach(d => {
+                    if (d.risk_level === 'High' || d.risk_level === 'Medium') {
+                        flagged.push(d);
+                        totalAtRisk += d.claim_amount;
+                    } else {
+                        lowRisk.push(d);
+                    }
+                    
+                    const isEligible = d.risk_level === 'Low' &&
+                                       (d.claim_category === 'Auto' || d.claim_category === 'Single Vehicle Collision') &&
+                                       d.claim_amount <= (d.insured_value * 0.10);
+                    
+                    if (isEligible) {
+                        sosTotal += d.claim_amount;
+                        if (settledClaims.has(d.claim_id)) {
+                            settledTotal += d.claim_amount;
+                        }
+                    }
+                });
+
+                return { flaggedData: flagged, lowRiskClaims: lowRisk, totalAtRisk, sosAmount: sosTotal, settledAmount: settledTotal };
+            }, [analyzedData, settledClaims]);
+            
+            const dataToDisplay = React.useMemo(() => {
+                let data = analyzedData || demoData;
+                if (analyzedData && showOnlyFlagged) {
+                    data = flaggedData;
+                }
+                return data;
+            }, [analyzedData, demoData, showOnlyFlagged, flaggedData]);
+            
+            const handleSettleClaim = (claim_id, settlement_amount) => {
+                setIsSettling(true);
+                user.getIdToken().then(token => {
+                    const payload = {
+                        claim_id: claim_id,
+                        analyst_name: user.email,
+                        settlement_amount: settlement_amount
+                    };
+
+                    fetch(`${API_URL}/settle_claim`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                        body: JSON.stringify(payload)
+                    })
+                    .then(res => res.json())
+                    .then(data => {
+                        if (data.status === 'success') {
+                            setSettledClaims(prev => {
+                                const newSettledSet = new Set(prev).add(claim_id);
+                                localStorage.setItem(SETTLED_CACHE_KEY, JSON.stringify(Array.from(newSettledSet)));
+                                return newSettledSet;
+                            });
+                        }
+                        setIsSettling(false);
+                    })
+                    .catch(err => {
+                        console.error("Settlement Error:", err);
+                        setIsSettling(false);
+                    });
+                });
+            };
+            
+            const handleFlagClaim = (claim) => {
+                setIsFlagging(true);
+                user.getIdToken().then(token => {
+                    const payload = {
+                        claim: claim,
+                        reasoning: claim.reasoning,
+                        risk_level: claim.risk_level
+                    };
+                    
+                    fetch(`${API_URL}/flag_claim`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                        body: JSON.stringify(payload)
+                    })
+                    .then(res => res.json())
+                    .then(data => {
+                        if(data.status === 'success') {
+                            console.log("Claim flagged:", data.case_id);
+                        }
+                        setIsFlagging(false);
+                    })
+                    .catch(err => {
+                        console.error("Flagging Error:", err);
+                        setIsFlagging(false);
+                    });
+                });
+            };
+            
+            const handleFileChange = (event) => {
+                const selectedFile = event.target.files[0];
+                if (selectedFile) {
+                    setFile(selectedFile);
+                    setFileName(selectedFile.name);
+                }
+            };
+            
+            const handleRunAnalysis = () => {
+                if (file) {
+                    onAnalyze(file);
+                } else {
+                    onAnalyze();
+                }
+            };
+
+            return (
+                <div className="space-y-6">
+                    <div className="grid grid-cols-2 gap-6 p-4 bg-white rounded-lg shadow-md">
+                        <div className="flex flex-col justify-between">
+                            <div>
+                                <h3 className="text-lg font-bold">Use Demo Data</h3>
+                                <p className="text-sm text-gray-600">Analyze the built-in demo dataset, which includes pre-made fraud scenarios.</p>
+                            </div>
+                            <Button 
+                                onClick={() => handleRunAnalysis()}
+                                disabled={isLoading || !!file}
+                                iconName="analytics"
+                                className={file ? "bg-gray-400 hover:bg-gray-400" : ""}
+                            >
+                                {isLoading ? 'Analyzing...' : 'Analyze Demo Data'}
+                            </Button>
+                        </div>
+                        
+                        <div className="border-l pl-6">
+                            <h3 className="text-lg font-bold">Upload Real CSV</h3>
+                            <p className="text-sm text-gray-600">Upload your own CSV. The AI will automatically map your columns.</p>
+                            <div className="mt-4">
+                                <label className="w-full flex items-center justify-center px-4 py-2 bg-gray-100 text-gray-700 rounded-lg shadow-sm tracking-wide uppercase border border-gray-300 cursor-pointer hover:bg-gray-200">
+                                    <ion-icon name="cloud-upload-outline" class="mr-2 text-xl"></ion-icon>
+                                    <span className="truncate max-w-xs">{fileName || 'Click to browse for a file'}</span>
+                                    <input type='file' className="hidden" accept=".csv" onChange={handleFileChange} />
+                                </label>
+                            </div>
+                            {file && (
+                                <Button 
+                                    onClick={() => handleRunAnalysis()}
+                                    disabled={isLoading} 
+                                    iconName="cloud-upload"
+                                    className="mt-2 bg-blue-600 hover:bg-blue-700"
+                                >
+                                    {isLoading ? 'Uploading...' : 'Upload & Analyze Real Data'}
+                                </Button>
+                            )}
+                        </div>
+                    </div>
+                    
+                    {analyzedData && (
+                        <>
+                            <div>
+                                <h2 className="text-xl font-bold mb-4">Analysis Summary</h2>
+                                <div className="grid grid-cols-4 gap-4">
+                                    <KpiCard title="Total Claims Analyzed" value={analyzedData.length} />
+                                    <KpiCard title="Claims Flagged" value={flaggedData.length} />
+                                    <KpiCard title="Total ₹ at Risk (Flagged)" value={formatCurrency(totalAtRisk)} />
+                                    <KpiCard title="Total Eligible for SOS" value={formatCurrency(sosAmount)} />
+                                </div>
+                                {settledAmount > 0 && (
+                                     <div className="grid grid-cols-4 gap-4 mt-4">
+                                         <div className="col-span-3"></div>
+                                        <KpiCard title="Total Amount Settled" value={formatCurrency(settledAmount)} />
+                                     </div>
+                                )}
+                            </div>
+                            
+                            <div>
+                                <h2 className="text-xl font-bold mb-4">🚩 Flagged Claims - Drill-Down</h2>
+                                <div className="space-y-2">
+                                    {flaggedData.length > 0 ? (
+                                        flaggedData.sort((a, b) => b.risk_score - a.risk_score).map(claim => (
+                                            <DrillDown 
+                                                key={claim.claim_id} 
+                                                claim={claim} 
+                                                onSettle={handleSettleClaim}
+                                                onFlag={handleFlagClaim} 
+                                                isSettled={settledClaims.has(claim.claim_id)}
+                                                isFlagged={flaggedCaseIds.has(String(claim.claim_id))}
+                                                isSettling={isSettling}
+                                                isFlagging={isFlagging}
+                                            />
+                                        ))
+                                    ) : (
+                                        <p className="text-gray-500">No claims were flagged by the current settings.</p>
+                                    )}
+                                </div>
+                            </div>
+                            
+                             <div>
+                                <h2 className="text-xl font-bold mb-4">✅ Low Risk Claims - Drill-Down</h2>
+                                <div className="space-y-2">
+                                    {lowRiskClaims.length > 0 ? (
+                                        lowRiskClaims.map(claim => (
+                                            <DrillDown 
+                                                key={claim.claim_id} 
+                                                claim={claim} 
+                                                onSettle={handleSettleClaim}
+                                                onFlag={handleFlagClaim}
+                                                isSettled={settledClaims.has(claim.claim_id)}
+                                                isFlagged={flaggedCaseIds.has(String(claim.claim_id))}
+                                                isSettling={isSettling}
+                                                isFlagging={isFlagging}
+                                            />
+                                        ))
+                                    ) : (
+                                         <p className="text-gray-500">No low risk claims found.</p>
+                                    )}
+                                </div>
+                            </div>
+                        </>
+                    )}
+
+                    <div className="mt-8">
+                        <div className="flex justify-between items-center mb-4">
+                            <h2 className="text-xl font-bold">Full Claims Data ({analyzedData ? 'Analyzed' : 'Loaded'})</h2>
+                            {analyzedData && (
+                                <ToggleSwitch
+                                    label="Show Flagged Only"
+                                    isEnabled={showOnlyFlagged}
+                                    onToggle={() => setShowOnlyFlagged(!showOnlyFlagged)}
+                                />
+                            )}
+                        </div>
+                        <DataTable data={dataToDisplay} />
+                    </div>
+                </div>
+            );
+        }
+        
+        // (UPGRADED) Case Management Tab
+        function CaseManagementTab({ cases, user }) {
+            const [selectedCase, setSelectedCase] = React.useState(null);
+            const [isDownloading, setIsDownloading] = React.useState(false);
+            
+            // (NEW) State for image analysis
+            const [selectedImageFile, setSelectedImageFile] = React.useState(null);
+            const [isImageAnalyzing, setIsImageAnalyzing] = React.useState(false);
+            const [imageAnalysisResults, setImageAnalysisResults] = React.useState([]);
+            const [imageForPDF, setImageForPDF] = React.useState(null); // (NEW) For PDF
+
+            React.useEffect(() => {
+                if (!selectedCase && cases.length > 0) {
+                    setSelectedCase(cases[0]);
+                }
+            }, [cases]);
+
+            const handleDownloadPDF = () => {
+                if (!selectedCase) return;
+
+                setIsDownloading(true);
+                const container = document.getElementById('pdf-container');
+                
+                ReactDOM.render(
+                    <PDFReportTemplate 
+                        caseData={selectedCase} 
+                        userEmail={user.email} 
+                        evidenceImage={imageForPDF} 
+                        evidenceLabels={imageAnalysisResults}
+                    />, 
+                    container,
+                    () => {
+                        html2canvas(container, { scale: 2 }).then(canvas => {
+                            const imgData = canvas.toDataURL('image/png');
+                            const { jsPDF } = window.jspdf;
+                            const pdf = new jsPDF('p', 'mm', 'a4');
+                            const pdfWidth = pdf.internal.pageSize.getWidth();
+                            const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
+                            
+                            pdf.addImage(imgData, 'PNG', 0, 0, pdfWidth, pdfHeight);
+                            pdf.save(`Case-Report-${selectedCase.id}.pdf`);
+                            
+                            ReactDOM.unmountComponentAtNode(container);
+                            setIsDownloading(false);
+                        });
+                    }
+                );
+            };
+
+            // (NEW) Method to handle file selection
+            const handleImageUpload = (event) => {
+                const file = event.target.files[0];
+                if (!file) {
+                    setSelectedImageFile(null);
+                    setImageForPDF(null);
+                    return;
+                }
+                
+                setSelectedImageFile(file);
+                setImageAnalysisResults([]); // Clear old results
+                
+                // (NEW) Read the file as a Data URL for the PDF
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    setImageForPDF(e.target.result); // Save the Base64 Data URL
+                };
+                reader.readAsDataURL(file);
+            };
+
+            // (NEW) Method to call the backend for analysis
+            const handleAnalyzeImage = () => {
+                if (!selectedImageFile || !selectedCase) return;
+
+                setIsImageAnalyzing(true);
+                setImageAnalysisResults([]);
+                
+                user.getIdToken().then(token => {
+                    const formData = new FormData();
+                    formData.append("file", selectedImageFile);
+                    
+                    fetch(`${API_URL}/analyze_image`, {
+                        method: 'POST',
+                        headers: { 'Authorization': `Bearer ${token}` },
+                        body: formData
+                    })
+                    .then(res => {
+                        if (!res.ok) throw new Error('Image analysis failed on server.');
+                        return res.json();
+                    })
+                    .then(data => {
+                        if (data.error) throw new Error(data.error);
+                        setImageAnalysisResults(data.labels || []);
+                        setIsImageAnalyzing(false);
+                        // Don't clear the file, user might want to re-download PDF
+                    })
+                    .catch(err => {
+                        console.error("Image analysis error:", err);
+                        setImageAnalysisResults(['Error: ' + err.message]);
+                        setIsImageAnalyzing(false);
+                    });
+                });
+            };
+
+            // (NEW) Helper function to select and reset
+            const selectCase = (caseItem) => {
+                setSelectedCase(caseItem);
+                setSelectedImageFile(null);
+                setIsImageAnalyzing(false);
+                setImageAnalysisResults([]);
+                setImageForPDF(null); // Clear image
+                const input = document.getElementById('image-upload-input');
+                if (input) input.value = null;
+            };
+
+             if (cases.length === 0) {
+                return (
+                    <div className="p-6 bg-white rounded-lg shadow-md text-center">
+                        <ion-icon name="briefcase-outline" class="text-6xl text-gray-300"></ion-icon>
+                        <h2 className="mt-4 text-xl font-bold text-gray-700">No Open Cases</h2>
+                        <p className="text-gray-500">Flagged claims from the "Batch Analysis" tab will appear here.</p>
+                    </div>
+                );
+            }
+            
+            return (
+                <div className="flex space-x-6 h-[calc(100vh-12rem)]">
+                    {/* Left: Case List */}
+                    <div className="w-1/3 bg-white p-4 rounded-lg shadow-md overflow-y-auto">
+                         <h2 className="text-xl font-bold mb-4">Open Cases ({cases.length})</h2>
+                         <div className="space-y-2">
+                            {cases.map(c => (
+                                <div 
+                                    key={c.id} 
+                                    className={`p-3 border rounded-lg cursor-pointer hover:bg-gray-100 ${selectedCase && selectedCase.id === c.id ? 'bg-green-100 border-green-500' : 'border-gray-200'}`}
+                                    onClick={() => selectCase(c)}
+                                >
+                                    <div className="flex justify-between items-center">
+                                        <span className={`font-bold ${c.risk_level === 'High' ? 'text-red-600' : 'text-yellow-600'}`}>{c.risk_level} Risk</span>
+                                        <span className="font-mono text-sm">{c.id}</span>
+                                    </div>
+                                    <p className="text-sm text-gray-600 mt-1">{c.claim_details.claim_category} / {c.claim_details.incident_subtype}</p>
+                                </div>
+                            ))}
+                         </div>
+                    </div>
+                    
+                    {/* Right: Case Details */}
+                    <div className="w-2/3 bg-white p-6 rounded-lg shadow-md overflow-y-auto">
+                        {!selectedCase ? (
+                            <div className="flex items-center justify-center h-full text-gray-500">
+                                <p>Select a case from the left to view details.</p>
+                            </div>
+                        ) : (
+                            <div className="space-y-6">
+                                <div className="flex justify-between items-center">
+                                    <h2 className="text-2xl font-bold">Case: {selectedCase.id}</h2>
+                                    <Button 
+                                        onClick={handleDownloadPDF} 
+                                        className="w-auto bg-blue-600 hover:bg-blue-700" 
+                                        iconName="download"
+                                        disabled={isDownloading}
+                                    >
+                                        {isDownloading ? 'Generating...' : 'Download PDF Report'}
+                                    </Button>
+                                </div>
+                                <RiskCard 
+                                    level={selectedCase.risk_level} 
+                                    score={selectedCase.claim_details.risk_score}
+                                    reasons={selectedCase.reasoning}
+                                />
+                                <div className="grid grid-cols-2 gap-4">
+                                     <div>
+                                        <h4 className="text-lg font-bold mb-2">Claim Details</h4>
+                                        <p><strong>Amount:</strong> {formatCurrency(selectedCase.claim_details.claim_amount)}</p>
+                                        <p><strong>Insured Value:</strong> {formatCurrency(selectedCase.claim_details.insured_value)}</p>
+                                        <p><strong>Category:</strong> {selectedCase.claim_details.claim_category}</p>
+                                        <p><strong>Subtype:</strong> {selectedCase.claim_details.incident_subtype}</p>
+                                        <p><strong>Incident Date:</strong> {selectedCase.claim_details.incident_date}</p>
+                                    </div>
+                                    <div>
+                                        <h4 className="text-lg font-bold mb-2">Policy Details</h4>
+                                        <p><strong>Policyholder Age:</strong> {selectedCase.claim_details.policyholder_age}</p>
+                                        <p><strong>Prior Claims:</strong> {selectedCase.claim_details.claims_in_past_year}</p>
+                                        <p><strong>Policy Start:</strong> {selectedCase.claim_details.policy_start_date}</p>
+                                        <p><strong>Policy End:</strong> {selectedCase.claim_details.policy_end_date}</p>
+                                        <p><strong>Policy Valid:</strong> <span className={selectedCase.claim_details.policy_valid ? 'text-green-600' : 'text-red-600'}>{selectedCase.claim_details.policy_valid ? 'Yes' : 'No'}</span></p>
+                                    </div>
+                                </div>
+                                
+                                {/* --- (NEW) IMAGE ANALYSIS SECTION --- */}
+                                <div className="mt-6 border-t pt-4">
+                                    <h4 className="text-lg font-bold mb-2">Evidence Photo Analysis</h4>
+                                    <div className="bg-gray-50 p-4 rounded-lg">
+                                        <div className="grid grid-cols-2 gap-4">
+                                            <div>
+                                                <label htmlFor="image-upload-input" className="block text-sm font-medium text-gray-700">Upload Evidence Photo</label>
+                                                <input 
+                                                    type="file" 
+                                                    id="image-upload-input"
+                                                    accept="image/*"
+                                                    onChange={handleImageUpload}
+                                                    className="w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
+                                                />
+                                                <Button 
+                                                    onClick={handleAnalyzeImage}
+                                                    className="w-auto bg-blue-600 hover:bg-blue-700 mt-2" 
+                                                    iconName="camera-outline"
+                                                    disabled={!selectedImageFile || isImageAnalyzing}
+                                                >
+                                                    {isImageAnalyzing ? 'Analyzing...' : 'Analyze Image'}
+                                                </Button>
+                                            </div>
+                                            <div>
+                                                <p className="font-medium text-sm">AI Findings:</p>
+                                                <div className="bg-white p-3 rounded h-32 overflow-y-auto border">
+                                                    {isImageAnalyzing && <p className="text-gray-500">Analyzing...</p>}
+                                                    {imageAnalysisResults.length > 0 && (
+                                                        <ul className="list-disc list-inside text-gray-700">
+                                                            {imageAnalysisResults.map(label => <li key={label}>{label}</li>)}
+                                                        </ul>
+                                                    )}
+                                                    {!isImageAnalyzing && imageAnalysisResults.length === 0 && (
+                                                        <p className="text-gray-400">Analysis results will appear here.</p>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                                {/* --- END IMAGE ANALYSIS SECTION --- */}
+
+                                <div className="mt-6 border-t pt-4">
+                                    <h4 className="text-lg font-bold mb-2">AI Explainability (SHAP)</h4>
+                                    <ShapChart shapData={selectedCase.claim_details.shap_data} />
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        }
+        
+        function AdjudicatorTab({ modelInfo, settings, isModelTrained, user }) {
+            const getTodayString = () => new Date().toISOString().split('T')[0];
+            
+            const allUniqueValues = modelInfo ? modelInfo.all_unique_values : {};
+            
+             const SUBTYPE_MAP = {
+                'Auto': ['Collision', 'Theft', 'Vandalism'],
+                'Property': ['Fire', 'Theft', 'Natural Disaster'],
+                'Healthcare': ['Hospital Bill', 'Prescription', 'Specialist'],
+                'Life': ['Death Certificate'],
+                'Travel': ['Lost Baggage', 'Medical', 'Cancellation'],
+                'Marine': ['Lost Cargo', 'Piracy', 'Damage'],
+                'Business': ['Fire', 'Theft', 'Supply Chain']
+            };
+            
+            const categoryOptions = allUniqueValues.claim_category || Object.keys(SUBTYPE_MAP);
+            const [subtypeOptions, setSubtypeOptions] = React.useState(allUniqueValues.incident_subtype || SUBTYPE_MAP['Auto']);
+
+            const [form, setForm] = React.useState({
+                claim_id: `C-${Math.floor(Math.random() * 1000) + 2000}`,
+                claim_amount: 5000,
+                insured_value: 50000,
+                policyholder_age: 35,
+                claims_in_past_year: 0,
+                claim_category: categoryOptions[0],
+                incident_subtype: subtypeOptions[0],
+                claim_status: (allUniqueValues.claim_status || ['Submitted'])[0],
+                premium_paid: 1500,
+                policy_start_date: '2023-01-01',
+                policy_end_date: '2024-01-01',
+                incident_date: '2023-06-15',
+                policy_valid: true,
+                documents_provided: true
+            });
+            const [result, setResult] = React.useState(null);
+            const [loading, setLoading] = React.useState(false);
+            const [summary, setSummary] = React.useState(null);
+            const [history, setHistory] = React.useState([]);
+            const [isSettled, setIsSettled] = React.useState(false); 
+            const [isFlagging, setIsFlagging] = React.useState(false);
+
+            if (!isModelTrained) {
+                return <div className="p-4 bg-yellow-100 text-yellow-700 rounded-lg flex items-center">
+                    <ion-icon name="warning-outline" class="text-2xl mr-3"></ion-icon>
+                    Please run a "Batch Analysis" on the first tab to train the AI model.
+                </div>;
+            }
+
+            const handleChange = (e) => {
+                const { name, value, type } = e.target;
+                let finalValue = value;
+                
+                if (type === 'number') finalValue = parseFloat(value) || 0;
+                if (type === 'checkbox') finalValue = e.target.checked;
+                
+                setForm(prev => {
+                    const newForm = { ...prev, [name]: finalValue };
+                    
+                    if (name === 'incident_date' || name === 'policy_start_date' || name === 'policy_end_date') {
+                        try {
+                            const start = new Date(newForm.policy_start_date);
+                            const end = new Date(newForm.policy_end_date);
+                            const incident = new Date(newForm.incident_date);
+                            start.setHours(12, 0, 0, 0);
+                            end.setHours(12, 0, 0, 0);
+                            incident.setHours(12, 0, 0, 0);
+                            newForm.policy_valid = (incident >= start && incident <= end);
+                        } catch (e) { newForm.policy_valid = false; }
+                    }
+                    
+                    if (name === 'claim_category') {
+                         const newSubtypes = (allUniqueValues.incident_subtype || []).filter(s => {
+                             const hardcodedMap = SUBTYPE_MAP[finalValue] || [];
+                             if (hardcodedMap.includes(s)) return true;
+                             if (finalValue.includes('Collision') && ['Major Damage', 'Minor Damage', 'Total Loss'].includes(s)) return true;
+                             if (finalValue === 'Vehicle Theft' && s === 'Minor Damage') return true;
+                             return false;
+                         });
+                         
+                         const finalSubtypes = newSubtypes.length > 0 ? newSubtypes : (allUniqueValues.incident_subtype || ["Unknown"]);
+                         setSubtypeOptions(finalSubtypes);
+                         newForm.incident_subtype = finalSubtypes[0];
+                    }
+                    
+                    return newForm;
+                });
+            };
+            
+            const inputStyle = "p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent w-full";
+
+            const handleSubmit = (e) => {
+                e.preventDefault();
+                setLoading(true);
+                setResult(null);
+                setSummary(null);
+                setIsSettled(false);
+                setIsFlagging(false);
+
+                user.getIdToken().then(token => {
+                    const payload = {
+                        claim: form,
+                        settings: settings
+                    };
+
+                    setTimeout(() => {
+                        fetch(`${API_URL}/adjudicate_single`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                            body: JSON.stringify(payload)
+                        })
+                        .then(res => res.json())
+                        .then(data => {
+                            setResult(data);
+                            setHistory(prev => [data, ...prev.slice(0, 4)]);
+                            setLoading(false);
+                        })
+                        .catch(err => {
+                            console.error("Adjudication Error:", err);
+                            setLoading(false);
+                        });
+                    }, 500);
+                });
+            };
+            
+            const handleGenerateSummary = () => {
+                let s = `**Claim ${result.claim_id} (Category: ${result.claim_category}) for ${formatCurrency(result.claim_amount)} analyzed.**\n\n`;
+                s += `**Assessment:** This claim is flagged as **${result.risk_level.toUpperCase()} RISK**.\n\n`;
+                s += "**Key Drivers:**\n";
+                result.reasoning.split(' | ').forEach(r => s += `- ${r}\n`);
+                s += "\n**Recommendation:**\n";
+                if (result.risk_level === "High") s += "Immediate escalation to Tier 2 investigation is recommended.";
+                else if (result.risk_level === "Medium") s += "Flag for manual review and request further documentation.";
+                else s += "This claim passes all checks and is recommended for standard, automated processing.";
+                setSummary(s);
+            };
+            
+            const handleFlagClaim = (claim) => {
+                setIsFlagging(true);
+                user.getIdToken().then(token => {
+                    const payload = {
+                        claim: claim,
+                        reasoning: claim.reasoning,
+                        risk_level: claim.risk_level
+                    };
+                    
+                    fetch(`${API_URL}/flag_claim`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                        body: JSON.stringify(payload)
+                    })
+                    .then(res => res.json())
+                    .then(data => {
+                        if(data.status === 'success') {
+                            setResult(prev => ({...prev, isFlagged: true}));
+                        }
+                        setIsFlagging(false);
+                    })
+                    .catch(err => {
+                        console.error("Flagging Error:", err);
+                        setIsFlagging(false);
+                    });
+                });
+            };
+            
+            const handleSettle = () => {
+                setLoading(true); 
+                
+                user.getIdToken().then(token => {
+                    const payload = {
+                        claim_id: result.claim_id,
+                        analyst_name: user.email,
+                        settlement_amount: result.claim_amount
+                    };
+
+                    fetch(`${API_URL}/settle_claim`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                        body: JSON.stringify(payload)
+                    })
+                    .then(res => res.json())
+                    .then(data => {
+                        if (data.status === 'success') {
+                            setIsSettled(true);
+                        }
+                        setLoading(false);
+                    })
+                    .catch(err => {
+                        console.error("Settlement Error:", err);
+                        setLoading(false);
+                    });
+                });
+            };
+            
+            const canSettle = result && 
+                              result.risk_level === 'Low' &&
+                              (result.claim_category === 'Auto' || result.claim_category === 'Single Vehicle Collision' || result.claim_category === 'Multi-vehicle Collision') &&
+                              result.claim_amount <= (result.insured_value * 0.10);
+
+            
+            const HistoryItem = ({ item }) => {
+                let color = "text-green-600";
+                if (item.risk_level === 'High') color = 'text-red-600';
+                else if (item.risk_level === 'Medium') color = 'text-yellow-600';
+                
+                return (
+                    <div className="flex justify-between items-center p-2 border-b">
+                        <span className="font-mono text-sm">{item.claim_id}</span>
+                        <span className={`font-bold text-sm ${color}`}>{item.risk_level}</span>
+                    </div>
+                );
+            };
+
+            return (
+                <div className="flex space-x-6">
+                    {/* Left Column (Form) */}
+                    <div className="w-1/3">
+                        <form onSubmit={handleSubmit} className="bg-white p-6 rounded-lg shadow-md space-y-4">
+                            <h2 className="text-xl font-bold mb-4">Adjudicate Single Claim</h2>
+                            
+                            <div>
+                                <label className="text-sm font-medium">Claim ID</label>
+                                <input name="claim_id" value={form.claim_id} onChange={handleChange} className={inputStyle} />
+                            </div>
+                            <div className="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label className="text-sm font-medium">Claim Amount (₹)</label>
+                                    <input name="claim_amount" type="number" value={form.claim_amount} onChange={handleChange} className={inputStyle} />
+                                </div>
+                                <div>
+                                    <label className="text-sm font-medium">Insured Value (₹)</label>
+                                    <input name="insured_value" type="number" value={form.insured_value} onChange={handleChange} className={inputStyle} />
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label className="text-sm font-medium">Policyholder Age</label>
+                                    <input name="policyholder_age" type="number" value={form.policyholder_age} onChange={handleChange} className={inputStyle} />
+                                </div>
+                                <div>
+                                    <label className="text-sm font-medium">Prior Claims</label>
+                                    <input name="claims_in_past_year" type="number" value={form.claims_in_past_year} onChange={handleChange} className={inputStyle} />
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label className="text-sm font-medium">Category</label>
+                                    <select name="claim_category" value={form.claim_category} onChange={handleChange} className={inputStyle}>
+                                        {categoryOptions.map(cat => <option key={cat} value={cat}>{cat}</option>)}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="text-sm font-medium">Incident Subtype</label>
+                                    <select name="incident_subtype" value={form.incident_subtype} onChange={handleChange} className={inputStyle}>
+                                        {subtypeOptions.map(sub => <option key={sub} value={sub}>{sub}</option>)}
+                                    </select>
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label className="text-sm font-medium">Policy Start Date</label>
+                                    <input name="policy_start_date" type="date" value={form.policy_start_date} onChange={handleChange} className={inputStyle} />
+                                </div>
+                                <div>
+                                    <label className="text-sm font-medium">Policy End Date</label>
+                                    <input name="policy_end_date" type="date" value={form.policy_end_date} onChange={handleChange} className={inputStyle} />
+                                </div>
+                            </div>
+                            <div>
+                                <label className="text-sm font-medium">Incident Date</label>
+                                <input name="incident_date" type="date" value={form.incident_date} onChange={handleChange} className={inputStyle} />
+                            </div>
+                            <div className="flex justify-between">
+                                <span className={`text-sm font-bold ${form.policy_valid ? 'text-green-600' : 'text-red-600'}`}>
+                                    {form.policy_valid ? 'Policy is Active' : 'Policy is NOT Active'}
+                                </span>
+                                <label className="flex items-center text-sm">
+                                    <input type="checkbox" name="documents_provided" checked={form.documents_provided} onChange={handleChange} className="mr-2" />
+                                    Documents Provided?
+                                </label>
+                            </div>
+                            
+                            <Button className="mt-4" disabled={loading} iconName="shield-checkmark">
+                                {loading ? 'Adjudicating...' : 'Adjudicate Claim'}
+                            </Button>
+                        </form>
+                        
+                        {history.length > 0 && (
+                            <div className="bg-white p-6 rounded-lg shadow-md mt-6">
+                                <h3 className="text-lg font-bold mb-2">Recent Adjudications</h3>
+                                <div className="space-y-1">
+                                    {history.map((item, i) => <HistoryItem key={item.claim_id + i} item={item} />)}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                    
+                    {/* Right Column (Results) */}
+                    <div className="w-2/3">
+                        <div className="bg-white p-6 rounded-lg shadow-md min-h-[300px]">
+                            <h2 className="text-xl font-bold mb-4">Analysis Result</h2>
+                            {loading && <div className="flex justify-center items-center h-48"><LoadingSpinner /></div>}
+                            
+                            {!loading && !result && (
+                                <div className="text-center text-gray-500 mt-16">
+                                    <p>Submit a claim to see the AI analysis.</p>
+                                </div>
+                            )}
+                            
+                            {result && (
+                                <div className="space-y-6">
+                                    <RiskCard 
+                                        level={result.risk_level} 
+                                        score={result.risk_score} 
+                                        reasons={result.reasoning} 
+                                    />
+                                    
+                                    <div className="flex space-x-4">
+                                        {canSettle && !isSettled && (
+                                            <Button 
+                                                onClick={handleSettle} 
+                                                className="bg-green-600 hover:bg-green-700 w-auto" 
+                                                iconName="checkmark-done-circle"
+                                                disabled={loading}
+                                            >
+                                                {loading ? 'Settling...' : `Settle on the Spot (${formatCurrency(result.claim_amount)})`}
+                                            </Button>
+                                        )}
+                                        
+                                        {!canSettle && result.risk_level !== 'Low' && (
+                                            <Button 
+                                                onClick={() => handleFlagClaim(result)} 
+                                                className="bg-red-600 hover:bg-red-700 w-auto" 
+                                                iconName="flag"
+                                                disabled={isFlagging || result.isFlagged}
+                                            >
+                                                {isFlagging ? 'Flagging...' : (result.isFlagged ? 'Flagged' : 'Flag for Review')}
+                                            </Button>
+                                        )}
+
+                                        <Button onClick={handleGenerateSummary} className="bg-blue-600 hover:bg-blue-700 w-auto" iconName="document-text-outline">
+                                            Generate Summary
+                                        </Button>
+                                    </div>
+                                    
+                                    {isSettled && (
+                                        <div className="p-4 rounded-lg bg-green-100 text-green-700 font-bold flex items-center">
+                                            <ion-icon name="checkmark-circle" class="text-2xl mr-3"></ion-icon>
+                                            Claim Settled & Approved.
+                                        </div>
+                                    )}
+                                    
+                                    {summary && (
+                                        <div className="bg-gray-100 p-4 rounded-lg">
+                                            <h4 className="font-bold mb-2">Case Notes Summary</h4>
+                                            <textarea 
+                                                className="w-full h-48 p-2 border border-gray-300 rounded-lg font-mono"
+                                                value={summary.replace(/\*\*|/g, '')}
+                                                readOnly
+                                            />
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        function PortfolioHealthTab({ analyzedData, isModelTrained }) {
+            
+            const claimRatioChartRef = React.useRef(null);
+            const riskDistChartRef = React.useRef(null);
+            const riskAmountChartRef = React.useRef(null);
+            
+            const chartInstancesRef = React.useRef({});
+
+            React.useEffect(() => {
+                if (!analyzedData || !analyzedData.length) {
+                    return;
+                }
+                
+                Object.values(chartInstancesRef.current).forEach(chart => {
+                    if (chart) chart.destroy();
+                });
+
+                const categoryData = {};
+                analyzedData.forEach(d => {
+                    const cat = d.claim_category;
+                    if (!categoryData[cat]) {
+                        categoryData[cat] = { 'claim_amount': 0, 'premium_paid': 0, 'at_risk_amount': 0 };
+                    }
+                    categoryData[cat]['claim_amount'] += d.claim_amount;
+                    categoryData[cat]['premium_paid'] += d.premium_paid;
+                    
+                    if(d.risk_level === 'High' || d.risk_level === 'Medium') {
+                        categoryData[cat]['at_risk_amount'] += d.claim_amount;
+                    }
+                });
+                
+                const ratioData = Object.keys(categoryData).map(cat => {
+                    const ratio = categoryData[cat]['premium_paid'] > 0 ? (categoryData[cat]['claim_amount'] / categoryData[cat]['premium_paid']) * 100 : 0;
+                    return { name: cat, 'Claim Ratio (%)': parseFloat(ratio.toFixed(1)) };
+                });
+                
+                const riskCounts = analyzedData.reduce((acc, d) => {
+                    acc[d.risk_level] = (acc[d.risk_level] || 0) + 1;
+                    return acc;
+                }, { High: 0, Medium: 0, Low: 0 });
+                
+                const riskDistData = {
+                    labels: ['High Risk', 'Medium Risk', 'Low Risk'],
+                    counts: [riskCounts.High, riskCounts.Medium, riskCounts.Low],
+                    colors: ['#EF4444', '#F59E0B', '#10B981']
+                };
+                
+                const atRiskData = Object.keys(categoryData).map(cat => {
+                    return { name: cat, 'Amount at Risk': categoryData[cat]['at_risk_amount'] };
+                }).sort((a, b) => b['Amount at Risk'] - a['Amount at Risk']);
+
+                const ctx1 = claimRatioChartRef.current.getContext('2d');
+                chartInstancesRef.current.chart1 = new Chart(ctx1, {
+                    type: 'bar',
+                    data: {
+                        labels: ratioData.map(d => d.name),
+                        datasets: [{
+                            label: 'Claim Ratio (%)',
+                            data: ratioData.map(d => d['Claim Ratio (%)']),
+                            backgroundColor: '#34D399',
+                            borderColor: '#10B981',
+                            borderWidth: 1
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        scales: { y: { beginAtZero: true, max: 200, title: { display: true, text: 'Claim Ratio (%)' } } },
+                        plugins: { legend: { display: false } }
+                    }
+                });
+                
+                const ctx2 = riskDistChartRef.current.getContext('2d');
+                chartInstancesRef.current.chart2 = new Chart(ctx2, {
+                    type: 'doughnut',
+                    data: {
+                        labels: riskDistData.labels,
+                        datasets: [{
+                            data: riskDistData.counts,
+                            backgroundColor: riskDistData.colors,
+                            hoverOffset: 4
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: {
+                                position: 'right',
+                            }
+                        }
+                    }
+                });
+                
+                const ctx3 = riskAmountChartRef.current.getContext('2d');
+                chartInstancesRef.current.chart3 = new Chart(ctx3, {
+                    type: 'bar',
+                    data: {
+                        labels: atRiskData.map(d => d.name),
+                        datasets: [{
+                            label: 'Amount at Risk (₹)',
+                            data: atRiskData.map(d => d['Amount at Risk']),
+                            backgroundColor: '#F87171',
+                            borderColor: '#EF4444',
+                            borderWidth: 1
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        scales: { 
+                            y: { 
+                                beginAtZero: true, 
+                                title: { display: true, text: 'Amount (₹)' }
+                            }
+                        },
+                        plugins: { 
+                            legend: { display: false },
+                            tooltip: {
+                                callbacks: {
+                                    label: function(context) {
+                                        return `Amount at Risk: ${formatCurrency(context.raw)}`;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+
+                return () => {
+                    Object.values(chartInstancesRef.current).forEach(chart => {
+                        if (chart) chart.destroy();
+                    });
+                };
+
+            }, [analyzedData]);
+
+            if (!isModelTrained) {
+                return <div className="p-4 bg-yellow-100 text-yellow-700 rounded-lg flex items-center">
+                    <ion-icon name="warning-outline" class="text-2xl mr-3"></ion-icon>
+                    Please run a "Batch Analysis" on the first tab to train the AI model.
+                </div>;
+            }
+
+            return (
+                <div className="grid grid-cols-2 gap-6">
+                    <div className="col-span-2 bg-white shadow-md rounded-lg p-6">
+                        <h2 className="text-xl font-bold mb-4">Claim Ratio by Category (Capped at 200%)</h2>
+                        <div className="relative h-64">
+                            <canvas ref={claimRatioChartRef}></canvas>
+                        </div>
+                    </div>
+                    
+                    <div className="col-span-1 bg-white shadow-md rounded-lg p-6">
+                        <h2 className="text-xl font-bold mb-4">Risk Level Distribution</h2>
+                        <div className="relative h-80">
+                            <canvas ref={riskDistChartRef}></canvas>
+                        </div>
+                    </div>
+                    
+                    <div className="col-span-1 bg-white shadow-md rounded-lg p-6">
+                        <h2 className="text-xl font-bold mb-4">Total ₹ at Risk by Category</h2>
+                        <div className="relative h-80">
+                            <canvas ref={riskAmountChartRef}></canvas>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+        
+        function LiveFeedTab({ modelInfo, settings, isModelTrained, user }) {
+            const [liveClaims, setLiveClaims] = React.useState([]);
+            const [isMonitoring, setIsMonitoring] = React.useState(false);
+            const intervalRef = React.useRef(null);
+
+            if (!isModelTrained) {
+                return <div className="p-4 bg-yellow-100 text-yellow-700 rounded-lg flex items-center">
+                    <ion-icon name="warning-outline" class="text-2xl mr-3"></ion-icon>
+                    Please run a "Batch Analysis" on the first tab to train the AI model.
+                </div>;
+            }
+            
+            const fetchLiveClaim = async () => {
+                try {
+                    const token = await user.getIdToken();
+                    const res = await fetch(`${API_URL}/get_random_claim`, {
+                         headers: { 'Authorization': `Bearer ${token}` }
+                    });
+                    const claim = await res.json();
+                    
+                    const payload = {
+                        claim: claim,
+                        settings: settings
+                    };
+                    
+                    const analysisRes = await fetch(`${API_URL}/adjudicate_single`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+                        body: JSON.stringify(payload)
+                    });
+                    const result = await analysisRes.json();
+                    
+                    setLiveClaims(prevClaims => [result, ...prevClaims.slice(0, 10)]);
+
+                } catch (err) {
+                    console.error("Live feed error:", err);
+                    stopMonitoring();
+                }
+            };
+            
+            const startMonitoring = () => {
+                if (intervalRef.current) return;
+                setIsMonitoring(true);
+                fetchLiveClaim();
+                intervalRef.current = setInterval(fetchLiveClaim, 3000);
+            };
+            
+            const stopMonitoring = () => {
+                setIsMonitoring(false);
+                if (intervalRef.current) {
+                    clearInterval(intervalRef.current);
+                    intervalRef.current = null;
+                }
+            };
+
+            const toggleMonitoring = () => {
+                if (isMonitoring) {
+                    stopMonitoring();
+                } else {
+                    startMonitoring();
+                }
+            };
+            
+            React.useEffect(() => {
+                return () => stopMonitoring();
+            }, []);
+
+            return (
+                <div className="space-y-6">
+                    <h2 className="text-xl font-bold">Live Claims Feed</h2>
+                    <Button onClick={toggleMonitoring}
+                        className={isMonitoring ? 'bg-red-600 hover:bg-red-700 w-auto' : 'w-auto'}
+                        iconName={isMonitoring ? "pause-outline" : "play-outline"}
+                    >
+                        {isMonitoring ? 'Pause Feed' : 'Resume Feed'}
+                    </Button>
+                    
+                    <div className="mt-6 space-y-4">
+                        {liveClaims.map((claim, i) => <LiveClaimCard key={`${claim.claim_id}-${i}`} claim={claim} />)}
+                    </div>
+                </div>
+            );
+        }
+        
+        function LiveClaimCard({ claim }) {
+            let bgColor, textColor, title, pulseClass;
+            
+            if(claim.risk_level === 'High') {
+                bgColor = 'bg-red-100 border-red-500';
+                textColor = 'text-red-700';
+                title = 'LIVE FRAUD ALERT!';
+                pulseClass = 'animate-pulse';
+            } else if (claim.risk_level === 'Medium') {
+                bgColor = 'bg-yellow-100 border-yellow-500';
+                textColor = 'text-yellow-700';
+                title = 'Medium Risk Claim';
+                pulseClass = '';
+            } else {
+                bgColor = 'bg-green-100 border-green-500';
+                textColor = 'text-green-700';
+                title = 'Low Risk Claim';
+                pulseClass = '';
+            }
+            
+            return (
+                <div className={`p-4 rounded-lg border-l-4 ${bgColor} shadow-md ${pulseClass}`}>
+                    <h3 className={`font-bold text-lg ${textColor}`}>{title} (ID: {claim.claim_id})</h3>
+                    <p className={`font-medium ${textColor}`}>Reason: {claim.reasoning}</p>
+                    <div className="flex justify-between mt-2 text-sm">
+                        <span>{claim.claim_category} / {claim.incident_subtype}</span>
+                        <span>Amount: {formatCurrency(claim.claim_amount)}</span>
+                        <span>Age: {claim.policyholder_age}</span>
+                    </div>
+                </div>
+            );
+        }
+
+        // (UPGRADED) ChatbotTab
+        function ChatbotTab() {
+            const [messages, setMessages] = React.useState([
+                { 
+                    role: 'assistant', 
+                    content: "Welcome to the Fraud Detection Copilot! I can help you understand this app. Try asking me, 'How do I start?'",
+                    suggestions: ['How do I start?', 'What is "SHAP"?', 'Tell me about "SOS"']
+                }
+            ]);
+            const [input, setInput] = React.useState('');
+            const messagesEndRef = React.useRef(null);
+
+            const scrollToBottom = () => {
+                messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+            };
+
+            React.useEffect(() => {
+                scrollToBottom();
+            }, [messages]);
+
+            const getBotResponse = (user_question) => {
+                const q = user_question.toLowerCase();
+                const keywords = {
+                    'start': q.includes('start') || q.includes('help') || q.includes('how'),
+                    'sensitivity': q.includes('sensitivity'),
+                    'threshold': q.includes('threshold'),
+                    'shap': q.includes('shap') || q.includes('driver'),
+                    'ratio': q.includes('ratio'),
+                    'adjudicator': q.includes('adjudicator'),
+                    'live': q.includes('live') || q.includes('feed'),
+                    'policy': q.includes('policy') || q.includes('valid') || q.includes('early claim'),
+                    'sos': q.includes('sos') || q.includes('settle'),
+                    'data': q.includes('data') || q.includes('csv') || q.includes('upload'),
+                };
+
+                const defaultSuggestions = ['What is "sensitivity"?', "What is 'SHAP'?", "Tell me about policy rules."];
+
+                if (keywords['start']) {
+                    return {
+                        content: "Here's how to use the app:\n1. Start on the **'Batch Analysis'** tab. Click 'Analyze Demo Data' or upload your own CSV file.\n2. This trains the AI and opens all other tabs.\n3. Explore **'Portfolio Health'** for charts, **'Real-Time Adjudicator'** to score one new claim, or **'Live Claims Feed'** to see the AI monitor claims in real time.",
+                        suggestions: ["How do I upload data?", "Tell me about 'SOS'.", "What's the 'live feed'?"]
+                    };
+                } else if (keywords['policy']) {
+                    return {
+                        content: "We've added **Domain Knowledge Rules**.\n\nThe app now checks three critical policy rules *before* the AI runs:\n1. **Policy Lapsed:** If the `incident_date` is after the `policy_end_date`, it's an automatic 'High Risk' flag.\n2. **Early Claim:** If the `incident_date` is within 60 days of the `policy_start_date`, it's an automatic flag.\n3. **Exceeds Value:** If `claim_amount` > `insured_value`, it's an automatic 'High Risk' flag.",
+                        suggestions: ['What is "SHAP"?', "What is 'sensitivity'?", "What is 'SOS'?"]
+                    };
+                } else if (keywords['sos']) {
+                     return {
+                        content: "The **'Settlement on the Spot (SOS)'** feature is on the 'Adjudicator' and 'Batch Analysis' tabs.\n\nIt only appears for 'Auto' claims that are 'Low Risk' AND where the `claim_amount` is less than or equal to 10% of the `insured_value`.\n\nThis lets an analyst safely approve minor claims in one click.",
+                        suggestions: ["Tell me about policy rules.", "What's the 'live feed'?", "How do I use real data?"]
+                    };
+                } else if (keywords['data']) {
+                     return {
+                        content: "This app can use **real or dummy data**.\n\n1. **Dummy Data:** On the 'Batch Analysis' tab, just click 'Analyze Demo Data'.\n2. **Real Data:** On that same tab, click 'Click to browse for a file', select your CSV, and then click 'Upload & Analyze Real Data'. The backend will automatically map your columns.",
+                        suggestions: ["How do I start?", "What's the 'Portfolio Health' tab?", "What is 'SHAP'?"]
+                    };
+                } else if (keywords['shap']) {
+                    return {
+                        content: "The 'AI Anomaly' reason (e.g., 'Main Driver: claim_amount') comes from **SHAP (SHapley Additive exPlanations)**. \n\nIt's a technique that identifies which feature (like 'claim_amount' or 'policyholder_age') contributed the *most* to the AI's 'unusual' score for that specific claim. \n\nYou can see this in the **'Batch Analysis'** tab by expanding a flagged claim.",
+                        suggestions: ['What is "sensitivity"?', "Tell me about policy rules.", "What's the 'live feed'?"]
+                    };
+                } else {
+                    return {
+                        content: "I'm not sure about that. Try asking me about 'how to start', 'sensitivity', 'policy rules', 'SOS', or 'real data'.",
+                        suggestions: defaultSuggestions
+                    };
+                }
+            };
+            
+            const addBotResponse = (user_input) => {
+                setTimeout(() => {
+                    const botResponse = getBotResponse(user_input);
+                    setMessages(prev => [...prev, { role: 'assistant', ...botResponse }]);
+                }, 500); 
+            };
+
+            const handleSubmit = (e) => {
+                e.preventDefault();
+                if (!input.trim()) return;
+
+                const userMessage = { role: 'user', content: input };
+                setMessages(prev => [...prev, userMessage]);
+                
+                addBotResponse(input);
+                setInput('');
+            };
+            
+            const handleSuggestionClick = (suggestion) => {
+                const userMessage = { role: 'user', content: suggestion };
+                setMessages(prev => [...prev, userMessage]);
+                
+                addBotResponse(suggestion);
+            };
+
+            return (
+                <div className="flex flex-col h-[calc(100vh-12rem)] shadow-md rounded-lg overflow-hidden">
+                    <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-gray-100">
+                        {messages.map((msg, index) => (
+                            <div key={index}>
+                                <div className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                                    <div className={`p-3 rounded-lg max-w-lg ${msg.role === 'user' ? 'bg-green-600 text-white' : 'bg-white shadow-sm'}`}>
+                                        {msg.content.split('\n').map((line, i) => <p key={i}>{line}</p>)}
+                                    </div>
+                                </div>
+                                
+                                {msg.role === 'assistant' && index === messages.length - 1 && msg.suggestions && (
+                                    <div className="flex flex-wrap gap-2 mt-2">
+                                        {msg.suggestions.map((s, i) => (
+                                            <button 
+                                                key={i}
+                                                onClick={() => handleSuggestionClick(s)}
+                                                className="text-sm text-green-700 bg-green-100 py-1 px-3 rounded-full hover:bg-green-200"
+                                            >
+                                                {s}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        ))}
+                        <div ref={messagesEndRef} />
+                    </div>
+                    
+                    <form onSubmit={handleSubmit} className="p-4 border-t bg-white flex">
+                        <input
+                            type="text"
+                            value={input}
+                            onChange={(e) => setInput(e.target.value)}
+                            placeholder="Ask the Copilot..."
+                            className="flex-1 p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
+                        />
+                        <button type="submit" className="ml-2 py-2 px-4 bg-green-600 text-white rounded-lg flex items-center">
+                            <ion-icon name="send-outline" class="mr-1"></ion-icon> Send
+                        </button>
+                    </form>
+                </div>
+            );
+        }
+
+        // --- Other Helper Components ---
+        
+        function KpiCard({ title, value }) {
+            return (
+                <div className="bg-white p-4 rounded-lg shadow-md">
+                    <h3 className="text-sm font-medium text-gray-500">{title}</h3>
+                    <p className="text-2xl font-bold text-gray-800">{value}</p>
+                </div>
+            );
+        }
+        
+        function DrillDown({ claim, onSettle, onFlag, isSettled, isFlagged, isSettling, isFlagging }) {
+            const [isOpen, setIsOpen] = React.useState(false);
+            
+            let borderColor = 'border-gray-300';
+            if (claim.risk_level === 'Medium') borderColor = 'border-yellow-500';
+            if (claim.risk_level === 'High') borderColor = 'border-red-500';
+            
+            const hasShapData = claim.shap_data && Object.keys(claim.shap_data).length > 0;
+
+            const isEligibleForSOS = 
+                claim.risk_level === 'Low' &&
+                (claim.claim_category === 'Auto' || claim.claim_category === 'Single Vehicle Collision' || claim.claim_category === 'Multi-vehicle Collision') &&
+                claim.claim_amount <= (claim.insured_value * 0.10);
+                
+            const isHighOrMedium = claim.risk_level === 'High' || claim.risk_level === 'Medium';
+
+            return (
+                <div className={`bg-white p-3 rounded-lg shadow-md border-l-4 ${borderColor}`}>
+                    <div className="flex justify-between items-center cursor-pointer" onClick={() => setIsOpen(!isOpen)}>
+                        <div className="flex items-center">
+                            <span className="font-bold">{claim.claim_id}</span>
+                            <span className="text-gray-400 mx-2">|</span>
+                            <span className="text-gray-600"> {claim.claim_category} / {claim.incident_subtype}</span>
+                        </div>
+                        <div className="flex items-center">
+                            <span className="font-medium">{formatCurrency(claim.claim_amount)}</span>
+                            <span className="text-gray-400 mx-2">|</span>
+                            <span className={`font-bold ${
+                                claim.risk_level === 'High' ? 'text-red-600' : 
+                                (claim.risk_level === 'Medium' ? 'text-yellow-600' : 'text-green-600')
+                            }`}> {claim.risk_level} Risk</span>
+                            <ion-icon name={isOpen ? "chevron-up-outline" : "chevron-down-outline"} class="text-xl ml-2 text-gray-500"></ion-icon>
+                        </div>
+                    </div>
+                    
+                    {isOpen && (
+                        <div className="mt-3 pt-3 border-t grid grid-cols-2 gap-4">
+                            <div className="text-sm space-y-3">
+                                <div>
+                                    <p className="font-medium text-gray-700 mb-1">Reasoning:</p>
+                                    <ul className="list-disc list-inside">
+                                        {claim.reasoning.split(' | ').map((reason, i) => (
+                                            <li key={i}>{reason}</li>
+                                        ))}
+                                    </ul>
+                                </div>
+                                
+                                <div className="flex space-x-2">
+                                {isEligibleForSOS && !isSettled && (
+                                    <Button 
+                                        onClick={() => onSettle(claim.claim_id, claim.claim_amount)} 
+                                        className="bg-green-600 hover:bg-green-700 w-auto text-xs px-2" 
+                                        iconName="checkmark-done-circle"
+                                        disabled={isSettling || isFlagging}
+                                    >
+                                        {isSettling ? 'Settling...' : `Settle (${formatCurrency(claim.claim_amount)})`}
+                                    </Button>
+                                )}
+                                {isSettled && (
+                                    <div className="p-2 rounded-lg bg-green-100 text-green-700 font-bold flex items-center text-xs">
+                                        <ion-icon name="checkmark-circle" class="text-lg mr-2"></ion-icon>
+                                        Settled
+                                    </div>
+                                )}
+                                {isHighOrMedium && (
+                                    <Button 
+                                        onClick={() => onFlag(claim)} 
+                                        className="bg-red-600 hover:bg-red-700 w-auto text-xs px-2" 
+                                        iconName="flag"
+                                        disabled={isSettling || isFlagging || isFlagged}
+                                    >
+                                        {/* (FIXED) Corrected typo from 'isFlagled' to 'isFlagged' */}
+                                        {isFlagging ? 'Flagging...' : (isFlagged ? 'Flagged' : 'Flag for Review')}
+                                    </Button>
+                                )}
+                                </div>
+                                
+                            </div>
+                            <div className="text-sm">
+                                {hasShapData ? (
+                                    <ShapChart shapData={claim.shap_data} />
+                                ) : (
+                                    <p className="text-gray-500">No AI-specific data. Flagged by domain rules only.</p>
+                                )}
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        }
+        
+        function DataTable({ data }) {
+            if (!data || data.length === 0) {
+                return <p className="text-gray-500 text-center py-4">No data to display.</p>;
+            }
+            
+            const allHeaders = Object.keys(data[0]);
+            const visibleHeaders = allHeaders.filter(key => 
+                !['shap_data', 'ai_flag', 'risk_score', 'policy_duration_days', 'days_since_start_to_incident', 'docs_provided_int'].includes(key) &&
+                data.some(row => row[key] || typeof row[key] === 'boolean')
+            );
+
+            return (
+                <div className="shadow-md rounded-lg overflow-hidden overflow-x-auto">
+                    <table className="min-w-full divide-y divide-gray-200">
+                        <thead className="bg-gray-100">
+                            <tr>
+                                {visibleHeaders.map(key => (
+                                    <th key={key} className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                        {key.replace(/_/g, ' ')}
+                                    </th>
+                                ))}
+                            </tr>
+                        </thead>
+                        <tbody className="bg-white divide-y divide-gray-200">
+                            {data.map((row, index) => (
+                                <tr key={index} className="hover:bg-gray-50">
+                                    {visibleHeaders.map(key => (
+                                        <td key={key} className="px-4 py-3 whitespace-nowrap text-sm text-gray-700">
+                                            {typeof row[key] === 'boolean' ? (
+                                                <span className={`font-bold ${row[key] ? 'text-green-600' : 'text-red-600'}`}>
+                                                    {row[key] ? 'Yes' : 'No'}
+                                                </span>
+                                            ) : typeof row[key] === 'number' && (key.includes('amount') || key.includes('premium') || key.includes('value')) ? (
+                                                formatCurrency(row[key])
+                                            ) : (
+                                                row[key]
+                                            )}
+                                        </td>
+                                    ))}
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            );
+        }
+
+        // --- Mount the App ---
+        ReactDOM.render(<App />, document.getElementById('root'));
+
+    </script>
+</body>
+</html>
